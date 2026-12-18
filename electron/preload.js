@@ -22,6 +22,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setAMEWebServicePort: (ameVersion, port) => ipcRenderer.invoke('ame:setWebServicePort', ameVersion, port),
   setProxYodaIP: (ipAddress) => ipcRenderer.invoke('network:setProxYodaIP', ipAddress),
   checkForUpdates: (currentVersion) => ipcRenderer.invoke('app:checkForUpdates', currentVersion),
+  downloadUpdate: () => ipcRenderer.invoke('app:downloadUpdate'),
+  installUpdate: () => ipcRenderer.invoke('app:installUpdate'),
+  onUpdateStatus: (callback) => {
+    const listener = (_event, data) => callback(data)
+    ipcRenderer.on('updater:status', listener)
+    return () => ipcRenderer.removeListener('updater:status', listener)
+  },
   onCheckForUpdates: (callback) => {
     const listener = () => callback()
     ipcRenderer.on('menu:checkForUpdates', listener)

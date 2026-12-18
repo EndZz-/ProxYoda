@@ -41,6 +41,8 @@ jobs:
           name: ProxYoda-Windows
           path: |
             release/*.exe
+            release/latest.yml
+            release/*.blockmap
           retention-days: 30
 
       - name: Create GitHub Release
@@ -49,6 +51,8 @@ jobs:
         with:
           files: |
             release/*.exe
+            release/latest.yml
+            release/*.blockmap
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

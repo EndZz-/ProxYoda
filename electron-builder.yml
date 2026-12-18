@@ -40,5 +40,8 @@ nsis:
 portable:
   artifactName: ProxYoda-${version}-Win-x64-Portable.exe
 
-publish: null
+publish:
+  provider: github
+  owner: EndZz-
+  repo: ProxYoda
 

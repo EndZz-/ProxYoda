@@ -1,4 +1,5 @@
 import { app, BrowserWindow, ipcMain, dialog, shell, Menu } from 'electron'
+import electronUpdater from 'electron-updater'
 import path from 'path'
 import { fileURLToPath } from 'url'
 import fs from 'fs'
@@ -9,6 +10,7 @@ import http from 'http'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
+const { autoUpdater } = electronUpdater
 
 // Use Electron's built-in app.isPackaged instead of electron-is-dev
 const isDev = !app.isPackaged
@@ -87,6 +89,7 @@ function createApplicationMenu() {
 
 app.on('ready', () => {
   console.log('App ready event fired')
+  setupAutoUpdater()
   createApplicationMenu()
   createWindow()
 });
@@ -1052,12 +1055,65 @@ ipcMain.handle('ame:setWebServicePort', async (event, ameVersion, port) => {
   }
 })
 
-// Check for updates via GitHub API
-ipcMain.handle('app:checkForUpdates', async (event, currentVersion) => {
+function canUseAutoUpdater() {
+  return app.isPackaged && !process.env.PORTABLE_EXECUTABLE_DIR
+}
+
+function isNewerVersion(latestVersion, currentVersion) {
+  if (!latestVersion || !currentVersion) return false
+  const current = currentVersion.replace(/^v/, '').split('.').map(Number)
+  const latest = latestVersion.replace(/^v/, '').split('.').map(Number)
+
+  for (let i = 0; i < 3; i++) {
+    if ((latest[i] || 0) > (current[i] || 0)) return true
+    if ((latest[i] || 0) < (current[i] || 0)) return false
+  }
+  return false
+}
+
+function sendUpdaterStatus(payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('updater:status', payload)
+  }
+}
+
+function setupAutoUpdater() {
+  if (!canUseAutoUpdater()) return
+
+  autoUpdater.autoDownload = false
+  autoUpdater.autoInstallOnAppQuit = true
+
+  autoUpdater.on('download-progress', (progress) => {
+    sendUpdaterStatus({
+      status: 'downloading',
+      percent: Math.round(progress.percent || 0),
+      bytesPerSecond: progress.bytesPerSecond || 0,
+      transferred: progress.transferred || 0,
+      total: progress.total || 0,
+    })
+  })
+
+  autoUpdater.on('update-downloaded', (info) => {
+    sendUpdaterStatus({
+      status: 'downloaded',
+      version: info?.version || '',
+    })
+  })
+
+  autoUpdater.on('error', (error) => {
+    console.error('Auto-updater error:', error)
+    sendUpdaterStatus({
+      status: 'error',
+      message: error?.message || String(error),
+    })
+  })
+}
+
+async function checkGitHubReleaseFallback(currentVersion) {
   try {
     const https = await import('https')
 
-    return new Promise((resolve, reject) => {
+    return new Promise((resolve) => {
       const options = {
         hostname: 'api.github.com',
         path: '/repos/EndZz-/ProxYoda/releases/latest',
@@ -1073,24 +1129,12 @@ ipcMain.handle('app:checkForUpdates', async (event, currentVersion) => {
         res.on('end', () => {
           try {
             const release = JSON.parse(data)
-            const latestVersion = release.tag_name?.replace('v', '') || ''
-
-            // Compare versions
-            const current = currentVersion.split('.').map(Number)
-            const latest = latestVersion.split('.').map(Number)
-
-            let hasUpdate = false
-            for (let i = 0; i < 3; i++) {
-              if ((latest[i] || 0) > (current[i] || 0)) {
-                hasUpdate = true
-                break
-              } else if ((latest[i] || 0) < (current[i] || 0)) {
-                break
-              }
-            }
+            const latestVersion = release.tag_name?.replace(/^v/, '') || ''
+            const hasUpdate = isNewerVersion(latestVersion, currentVersion)
 
             resolve({
               hasUpdate,
+              canAutoUpdate: false,
               currentVersion,
               latestVersion,
               releaseUrl: release.html_url || 'https://github.com/EndZz-/ProxYoda/releases',
@@ -1099,16 +1143,64 @@ ipcMain.handle('app:checkForUpdates', async (event, currentVersion) => {
               downloadUrl: release.assets?.[0]?.browser_download_url || release.html_url
             })
           } catch (parseError) {
-            resolve({ hasUpdate: false, error: 'Failed to parse release info' })
+            resolve({ hasUpdate: false, canAutoUpdate: false, error: 'Failed to parse release info' })
           }
         })
       }).on('error', (error) => {
-        resolve({ hasUpdate: false, error: error.message })
+        resolve({ hasUpdate: false, canAutoUpdate: false, error: error.message })
       })
     })
   } catch (error) {
-    return { hasUpdate: false, error: error.message }
+    return { hasUpdate: false, canAutoUpdate: false, error: error.message }
   }
+}
+
+// Check for updates (uses electron-updater when installed, falls back to GitHub API in dev/portable)
+ipcMain.handle('app:checkForUpdates', async (event, currentVersion) => {
+  if (canUseAutoUpdater()) {
+    try {
+      const result = await autoUpdater.checkForUpdates()
+      const latestVersion = result?.updateInfo?.version || currentVersion
+      const hasUpdate = isNewerVersion(latestVersion, currentVersion)
+
+      return {
+        hasUpdate,
+        canAutoUpdate: true,
+        currentVersion,
+        latestVersion,
+        releaseUrl: 'https://github.com/EndZz-/ProxYoda/releases/latest',
+        releaseName: result?.updateInfo?.releaseName || `v${latestVersion}`,
+      }
+    } catch (error) {
+      console.warn('electron-updater check failed, falling back to GitHub API:', error.message)
+      return checkGitHubReleaseFallback(currentVersion)
+    }
+  }
+
+  return checkGitHubReleaseFallback(currentVersion)
+})
+
+// Download update in-app via electron-updater
+ipcMain.handle('app:downloadUpdate', async () => {
+  if (!canUseAutoUpdater()) {
+    return { success: false, error: 'In-app auto-update is only available in the installed desktop app.' }
+  }
+  try {
+    await autoUpdater.downloadUpdate()
+    return { success: true }
+  } catch (error) {
+    console.error('Error downloading update:', error)
+    return { success: false, error: error.message }
+  }
+})
+
+// Quit and install downloaded update
+ipcMain.handle('app:installUpdate', async () => {
+  if (!canUseAutoUpdater()) {
+    return { success: false, error: 'In-app auto-update is only available in the installed desktop app.' }
+  }
+  autoUpdater.quitAndInstall(false, true)
+  return { success: true }
 })
 
 // Open URL in default browser

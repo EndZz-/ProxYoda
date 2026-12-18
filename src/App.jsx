@@ -5,11 +5,12 @@ import Dashboard from './components/Dashboard'
 import { ModalProvider, useModal } from './components/Modal'
 
 // App version - update this when releasing new versions
-const APP_VERSION = '1.0.7'
+const APP_VERSION = '1.0.8'
 
 function AppContent({ settings, setSettings, ...props }) {
   const { alert, confirm } = useModal()
   const [updateChecked, setUpdateChecked] = useState(false)
+  const [updateDownload, setUpdateDownload] = useState(null)
 
   const runUpdateCheck = useCallback(async (isManual = false) => {
     if (!window.electronAPI?.checkForUpdates) {
@@ -30,13 +31,29 @@ function AppContent({ settings, setSettings, ...props }) {
       }
 
       if (result.hasUpdate) {
-        const shouldUpdate = await confirm(
-          `🎉 Update Available!\n\nA new version of ProxYoda is available.\n\nCurrent: v${result.currentVersion}\nLatest: v${result.latestVersion}\n\nWould you like to download the update?`,
-          'Update Available'
-        )
+        if (result.canAutoUpdate) {
+          const shouldUpdate = await confirm(
+            `🎉 Update Available!\n\nA new version of ProxYoda is available.\n\nCurrent: v${result.currentVersion}\nLatest: v${result.latestVersion}\n\nWould you like to download and install the update now?`,
+            'Update Available'
+          )
 
-        if (shouldUpdate) {
-          await window.electronAPI.openExternal(result.releaseUrl)
+          if (shouldUpdate) {
+            setUpdateDownload({ status: 'downloading', version: result.latestVersion, percent: 0 })
+            const dl = await window.electronAPI.downloadUpdate()
+            if (!dl?.success) {
+              setUpdateDownload(null)
+              await alert(`⚠️ Could not download update.\n\n${dl?.error || 'Unknown error'}`, 'Update Error')
+            }
+          }
+        } else {
+          const shouldUpdate = await confirm(
+            `🎉 Update Available!\n\nA new version of ProxYoda is available.\n\nCurrent: v${result.currentVersion}\nLatest: v${result.latestVersion}\n\nWould you like to download the update?`,
+            'Update Available'
+          )
+
+          if (shouldUpdate) {
+            await window.electronAPI.openExternal(result.releaseUrl)
+          }
         }
       } else if (isManual) {
         await alert(
@@ -72,7 +89,51 @@ function AppContent({ settings, setSettings, ...props }) {
     })
   }, [runUpdateCheck])
 
-  return <AppMain settings={settings} setSettings={setSettings} {...props} />
+  // Listen for in-app auto-updater progress and completion events
+  useEffect(() => {
+    if (!window.electronAPI?.onUpdateStatus) return
+    return window.electronAPI.onUpdateStatus(async (data) => {
+      if (data.status === 'downloading') {
+        setUpdateDownload(prev => ({
+          status: 'downloading',
+          version: prev?.version || '',
+          percent: data.percent ?? 0,
+        }))
+      } else if (data.status === 'downloaded') {
+        const version = data.version || ''
+        setUpdateDownload({ status: 'downloaded', version })
+        const shouldRestart = await confirm(
+          `✅ Update Ready!\n\nProxYoda${version ? ` v${version}` : ''} has been downloaded.\n\nRestart now to install the update? (If you choose Cancel, it will install automatically when you quit.)`,
+          'Install Update'
+        )
+        if (shouldRestart) {
+          await window.electronAPI.installUpdate()
+        }
+      } else if (data.status === 'error') {
+        setUpdateDownload(prev => {
+          if (prev?.status === 'downloading') {
+            alert(`⚠️ Update download failed.\n\n${data.message}`, 'Update Error')
+            return null
+          }
+          return prev
+        })
+      }
+    })
+  }, [alert, confirm])
+
+  const handleInstallUpdate = () => {
+    window.electronAPI?.installUpdate()
+  }
+
+  return (
+    <AppMain
+      settings={settings}
+      setSettings={setSettings}
+      updateDownload={updateDownload}
+      onInstallUpdate={handleInstallUpdate}
+      {...props}
+    />
+  )
 }
 
 function AppMain({
@@ -97,7 +158,9 @@ function AppMain({
   scanProgress,
   setScanProgress,
   activeTab,
-  setActiveTab
+  setActiveTab,
+  updateDownload,
+  onInstallUpdate
 }) {
   return (
     <>
@@ -121,6 +184,33 @@ function AppMain({
           </button>
         </nav>
       </header>
+
+      {updateDownload && (
+        <div className="update-banner">
+          {updateDownload.status === 'downloading' ? (
+            <>
+              <span className="update-banner-text">
+                Downloading ProxYoda{updateDownload.version ? ` v${updateDownload.version}` : ''}... {updateDownload.percent}%
+              </span>
+              <div className="update-banner-bar">
+                <div
+                  className="update-banner-fill"
+                  style={{ width: `${updateDownload.percent}%` }}
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              <span className="update-banner-text">
+                ✅ ProxYoda{updateDownload.version ? ` v${updateDownload.version}` : ''} is ready to install.
+              </span>
+              <button className="update-banner-btn" onClick={onInstallUpdate}>
+                Restart &amp; Install
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
       <main className="app-main">
         {activeTab === 'dashboard' && (
