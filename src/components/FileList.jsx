@@ -7,6 +7,8 @@ export default function FileList({
   onSelectFile,
   onSelectMultipleFiles,
   filter,
+  hiddenPresets = new Set(),
+  searchQuery = '',
   proxyPath,
   originalPath,
   presets = {},
@@ -23,7 +25,34 @@ export default function FileList({
   const selectAllCheckboxRef = useRef(null)
   const lastCheckboxClickRef = useRef({ shiftKey: false, ctrlKey: false, metaKey: false })
 
+  const getFileAssignmentCategory = (file) => {
+    const assignedPreset = presetOverrides[file.id] || presetAssignments[file.resolution]
+    if (assignedPreset === 'skip') return 'Skipped'
+    if (assignedPreset && assignedPreset !== 'unassigned') return assignedPreset
+    return 'Unassigned'
+  }
+
+  const getEffectivePresetValue = (file) => {
+    const assignedPreset = presetOverrides[file.id] || presetAssignments[file.resolution] || ''
+    return assignedPreset === 'unassigned' ? '' : assignedPreset
+  }
+
+  const normalizedSearch = searchQuery.trim().toLowerCase()
+
   const filteredFiles = files.filter(file => {
+    if (hiddenPresets.size > 0 && hiddenPresets.has(getFileAssignmentCategory(file))) {
+      return false
+    }
+    if (normalizedSearch) {
+      const category = getFileAssignmentCategory(file).toLowerCase()
+      const matchesName = (file.name || '').toLowerCase().includes(normalizedSearch)
+      const matchesPath = (file.relativePath || file.path || '').toLowerCase().includes(normalizedSearch)
+      const matchesResolution = (file.resolution || '').toLowerCase().includes(normalizedSearch)
+      const matchesPreset = category.includes(normalizedSearch)
+      if (!matchesName && !matchesPath && !matchesResolution && !matchesPreset) {
+        return false
+      }
+    }
     if (filter === 'missing') {
       return file.proxies.some(p => !p.exists)
     }
@@ -59,8 +88,8 @@ export default function FileList({
             bValue = getProxyPath(b) || ''
             break
           case 'preset':
-            aValue = presetOverrides[a.id] || presetAssignments[a.resolution] || ''
-            bValue = presetOverrides[b.id] || presetAssignments[b.resolution] || ''
+            aValue = getFileAssignmentCategory(a)
+            bValue = getFileAssignmentCategory(b)
             break
           default:
             return 0
@@ -262,7 +291,11 @@ export default function FileList({
       <div className="file-list-body" onMouseLeave={handleMouseUp}>
         {sortedFiles.length === 0 ? (
           <div className="empty-state">
-            <p>No files found. Please scan the original files folder.</p>
+            <p>
+              {files.length === 0
+                ? 'No files found. Please scan the original files folder.'
+                : 'No files match the current filters.'}
+            </p>
           </div>
         ) : (
           sortedFiles.map((file, index) => (
@@ -325,12 +358,13 @@ export default function FileList({
               <div className="col-proxies">
                 <select
                   className="preset-dropdown"
-                  value={presetOverrides[file.id] || presetAssignments[file.resolution] || ''}
+                  value={getEffectivePresetValue(file)}
                   onChange={(e) => {
                     onPresetOverride(file.id, e.target.value || null)
                   }}
                 >
                   <option value="">Select preset...</option>
+                  <option value="skip">Skipped</option>
                   {Object.keys(presets).sort((a, b) => a.localeCompare(b)).map(presetName => (
                     <option key={presetName} value={presetName}>
                       {presetName}

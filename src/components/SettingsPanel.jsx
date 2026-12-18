@@ -79,7 +79,8 @@ export default function SettingsPanel({ settings, setSettings }) {
       let hasChanges = false
 
       Object.keys(updatedAssignments).forEach(resolution => {
-        if (updatedAssignments[resolution] && !validPresetNames.includes(updatedAssignments[resolution])) {
+        const assigned = updatedAssignments[resolution]
+        if (assigned && assigned !== 'unassigned' && assigned !== 'skip' && !validPresetNames.includes(assigned)) {
           updatedAssignments[resolution] = 'unassigned'
           hasChanges = true
         }
@@ -525,6 +526,7 @@ export default function SettingsPanel({ settings, setSettings }) {
                     className="preset-assignment-dropdown"
                   >
                     <option value="unassigned">Unassigned</option>
+                    <option value="skip">Skip</option>
                     {Object.keys(amePresets).sort((a, b) => a.localeCompare(b)).map(presetName => (
                       <option key={presetName} value={presetName}>
                         {presetName}

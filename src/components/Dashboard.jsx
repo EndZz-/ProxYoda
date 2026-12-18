@@ -18,6 +18,10 @@ export default function Dashboard({
   setSelectedFiles,
   filter,
   setFilter,
+  hiddenPresets,
+  setHiddenPresets,
+  searchQuery,
+  setSearchQuery,
   lastRefresh,
   setLastRefresh,
   isScanning,
@@ -293,7 +297,7 @@ export default function Dashboard({
       const filesWithMissingProxies = files.filter(file => {
         // Check if this file's resolution has an assigned preset
         const presetName = presetAssignments[file.resolution]
-        if (!presetName || presetName === 'unassigned') {
+        if (!presetName || presetName === 'unassigned' || presetName === 'skip') {
           return false
         }
         // Check if any proxy is missing
@@ -319,7 +323,7 @@ export default function Dashboard({
             // Get the preset for this file's resolution
             const presetName = presetAssignments[file.resolution]
 
-            if (!presetName || presetName === 'unassigned') {
+            if (!presetName || presetName === 'unassigned' || presetName === 'skip') {
               continue
             }
 
@@ -403,10 +407,23 @@ export default function Dashboard({
     setPresetOverrides(newOverrides)
   }
 
+  const handleTogglePresetVisibility = (presetName) => {
+    setHiddenPresets(prev => {
+      const next = new Set(prev)
+      if (next.has(presetName)) {
+        next.delete(presetName)
+      } else {
+        next.add(presetName)
+      }
+      return next
+    })
+  }
+
   const getPresetAssignmentCounts = () => {
     const counts = {}
     const presetAssignments = settings.presetAssignments || {}
     let unassignedCount = 0
+    let skippedCount = 0
 
     files.forEach(file => {
       // Check for preset override first, then fall back to assignment
@@ -415,12 +432,19 @@ export default function Dashboard({
         assignedPreset = presetAssignments[file.resolution]
       }
 
-      if (assignedPreset && assignedPreset !== 'unassigned') {
+      if (assignedPreset === 'skip') {
+        skippedCount++
+      } else if (assignedPreset && assignedPreset !== 'unassigned') {
         counts[assignedPreset] = (counts[assignedPreset] || 0) + 1
       } else {
         unassignedCount++
       }
     })
+
+    // Add skipped count if there are any
+    if (skippedCount > 0) {
+      counts['Skipped'] = skippedCount
+    }
 
     // Add unassigned count if there are any
     if (unassignedCount > 0) {
@@ -471,8 +495,8 @@ export default function Dashboard({
 
             console.log('     presetName for', file.name, ':', presetName)
 
-            if (!presetName || presetName === 'unassigned') {
-              console.log('     Skipping - no preset assigned')
+            if (!presetName || presetName === 'unassigned' || presetName === 'skip') {
+              console.log('     Skipping - no preset assigned or skipped')
               continue
             }
 
@@ -621,12 +645,45 @@ export default function Dashboard({
           <span className="info-value">{selectedFiles.size}</span>
         </div>
         <div className="info-separator"></div>
-        {Object.entries(getPresetAssignmentCounts()).map(([presetName, count]) => (
-          <div key={presetName} className="info-item">
-            <span className="info-label">{presetName}:</span>
-            <span className="info-value">{count} file{count !== 1 ? 's' : ''}</span>
-          </div>
-        ))}
+        {Object.entries(getPresetAssignmentCounts()).map(([presetName, count]) => {
+          const isVisible = !hiddenPresets.has(presetName)
+          return (
+            <label
+              key={presetName}
+              className={`info-item preset-filter-item ${!isVisible ? 'preset-hidden' : ''}`}
+              title={`${isVisible ? 'Hide' : 'Show'} ${presetName} files`}
+            >
+              <input
+                type="checkbox"
+                checked={isVisible}
+                onChange={() => handleTogglePresetVisibility(presetName)}
+              />
+              <span className="info-label">{presetName}:</span>
+              <span className="info-value">{count} file{count !== 1 ? 's' : ''}</span>
+            </label>
+          )
+        })}
+        <div className="dashboard-search">
+          <input
+            type="text"
+            className="dashboard-search-input"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search files..."
+            aria-label="Search files"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              className="dashboard-search-clear"
+              onClick={() => setSearchQuery('')}
+              title="Clear search"
+              aria-label="Clear search"
+            >
+              ×
+            </button>
+          )}
+        </div>
         {lastRefresh && (
           <span className="last-refresh">Last refresh: {lastRefresh.toLocaleTimeString()}</span>
         )}
@@ -638,6 +695,8 @@ export default function Dashboard({
         onSelectFile={handleSelectFile}
         onSelectMultipleFiles={handleSelectMultipleFiles}
         filter={filter}
+        hiddenPresets={hiddenPresets}
+        searchQuery={searchQuery}
         proxyPath={settings.proxyPath}
         originalPath={settings.originalPath}
         presets={amePresets}

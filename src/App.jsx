@@ -1,44 +1,76 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import './App.css'
 import SettingsPanel from './components/SettingsPanel'
 import Dashboard from './components/Dashboard'
 import { ModalProvider, useModal } from './components/Modal'
 
 // App version - update this when releasing new versions
-const APP_VERSION = '1.0.6'
+const APP_VERSION = '1.0.7'
 
 function AppContent({ settings, setSettings, ...props }) {
-  const { confirm } = useModal()
+  const { alert, confirm } = useModal()
   const [updateChecked, setUpdateChecked] = useState(false)
+
+  const runUpdateCheck = useCallback(async (isManual = false) => {
+    if (!window.electronAPI?.checkForUpdates) {
+      if (isManual) {
+        await alert('Update checking is only available in the desktop app.', 'Check for Updates')
+      }
+      return
+    }
+
+    try {
+      const result = await window.electronAPI.checkForUpdates(APP_VERSION)
+
+      if (result.error) {
+        if (isManual) {
+          await alert(`⚠️ Could not check for updates.\n\n${result.error}`, 'Check for Updates')
+        }
+        return
+      }
+
+      if (result.hasUpdate) {
+        const shouldUpdate = await confirm(
+          `🎉 Update Available!\n\nA new version of ProxYoda is available.\n\nCurrent: v${result.currentVersion}\nLatest: v${result.latestVersion}\n\nWould you like to download the update?`,
+          'Update Available'
+        )
+
+        if (shouldUpdate) {
+          await window.electronAPI.openExternal(result.releaseUrl)
+        }
+      } else if (isManual) {
+        await alert(
+          `✅ You are up to date!\n\nProxYoda v${APP_VERSION} is the latest version.`,
+          'Check for Updates'
+        )
+      }
+    } catch (error) {
+      console.log('Update check failed:', error)
+      if (isManual) {
+        await alert(`⚠️ Could not check for updates.\n\n${error.message}`, 'Check for Updates')
+      }
+    }
+  }, [alert, confirm])
 
   // Check for updates on startup
   useEffect(() => {
     if (updateChecked) return
 
-    const checkForUpdates = async () => {
-      try {
-        const result = await window.electronAPI.checkForUpdates(APP_VERSION)
-
-        if (result.hasUpdate) {
-          const shouldUpdate = await confirm(
-            `🎉 Update Available!\n\nA new version of ProxYoda is available.\n\nCurrent: v${result.currentVersion}\nLatest: v${result.latestVersion}\n\nWould you like to download the update?`,
-            'Update Available'
-          )
-
-          if (shouldUpdate) {
-            await window.electronAPI.openExternal(result.releaseUrl)
-          }
-        }
-      } catch (error) {
-        console.log('Update check failed:', error)
-      }
-      setUpdateChecked(true)
-    }
-
     // Delay the check slightly to let the app load first
-    const timer = setTimeout(checkForUpdates, 1500)
+    const timer = setTimeout(async () => {
+      await runUpdateCheck(false)
+      setUpdateChecked(true)
+    }, 1500)
     return () => clearTimeout(timer)
-  }, [updateChecked, confirm])
+  }, [updateChecked, runUpdateCheck])
+
+  // Listen for Help -> Check for Updates menu action
+  useEffect(() => {
+    if (!window.electronAPI?.onCheckForUpdates) return
+    return window.electronAPI.onCheckForUpdates(() => {
+      runUpdateCheck(true)
+    })
+  }, [runUpdateCheck])
 
   return <AppMain settings={settings} setSettings={setSettings} {...props} />
 }
@@ -54,6 +86,10 @@ function AppMain({
   setSelectedFiles,
   filter,
   setFilter,
+  hiddenPresets,
+  setHiddenPresets,
+  searchQuery,
+  setSearchQuery,
   lastRefresh,
   setLastRefresh,
   isScanning,
@@ -99,6 +135,10 @@ function AppMain({
             setSelectedFiles={setSelectedFiles}
             filter={filter}
             setFilter={setFilter}
+            hiddenPresets={hiddenPresets}
+            setHiddenPresets={setHiddenPresets}
+            searchQuery={searchQuery}
+            setSearchQuery={setSearchQuery}
             lastRefresh={lastRefresh}
             setLastRefresh={setLastRefresh}
             isScanning={isScanning}
@@ -132,6 +172,8 @@ function App() {
   const [files, setFiles] = useState([])
   const [selectedFiles, setSelectedFiles] = useState(new Set())
   const [filter, setFilter] = useState('all')
+  const [hiddenPresets, setHiddenPresets] = useState(new Set())
+  const [searchQuery, setSearchQuery] = useState('')
   const [lastRefresh, setLastRefresh] = useState(null)
   const [isScanning, setIsScanning] = useState(false)
   const [scanProgress, setScanProgress] = useState({ current: 0, total: 0 })
@@ -154,6 +196,10 @@ function App() {
           setSelectedFiles={setSelectedFiles}
           filter={filter}
           setFilter={setFilter}
+          hiddenPresets={hiddenPresets}
+          setHiddenPresets={setHiddenPresets}
+          searchQuery={searchQuery}
+          setSearchQuery={setSearchQuery}
           lastRefresh={lastRefresh}
           setLastRefresh={setLastRefresh}
           isScanning={isScanning}
